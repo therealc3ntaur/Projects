@@ -5,7 +5,7 @@ A mobile game for practising the core skill of vulnerability research: **reading
 ## Loop
 1. **Hunt**: a slice of (fictional) gadget firmware in C contains exactly one vulnerability. Tap the line, then *Report line*.
 2. **Name it** (bonus): if you found the line, name the bug class for 1.5× bounty.
-3. **Debrief**: right or wrong you see the vulnerable lines in red, why it's a bug, and the fix. If you tapped a safe lookalike, it explains why that line was safe. Wrong answers cost nothing (streak resets, you still get 25% XP).
+3. **Debrief**: right or wrong you see the vulnerable lines in red and why it's a bug. If you tapped a safe lookalike, it explains why that line was safe. Wrong answers cost nothing (streak resets, you still get 25% XP).
 4. **Progress**:
    - Bounty ($) buys new bug species in the **Unlock lab** (3 starters; prices rise with difficulty to spot).
    - Harder species pay more per find.
@@ -37,8 +37,10 @@ android/    thin Kotlin WebView shell; ships ../web as APK assets
 - Settings → Playtest gives +$1,000 / +1 level for testing the economy.
 
 ## Adding content
-Append to `SNIPPETS` (and add its patch options to `PATCHES` under its first function name) (mark every acceptable answer line with ` //@BUG`) or `DECOYS`
-(annotate tempting-but-safe lines with ` //@SAFE: why it's fine`). Decoys must be genuinely bug-free.
+- New vulnerable snippet: append to `SNIPPETS` (mark every acceptable answer line with ` //@BUG`), then add
+  its patch options to `PATCHES` under the snippet's first function name.
+- New decoy: append to `DECOYS` (annotate tempting-but-safe lines with ` //@SAFE: why it's fine`).
+  Decoys must be genuinely bug-free.
 
 ## Build
 ```
