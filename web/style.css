@@ -193,3 +193,38 @@ p{margin:.4em 0}
 .code,.fix,.mono{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
 .ln code{padding-left:4ch;text-indent:-4ch}
 .fixtext{background:var(--card2);border-radius:12px;padding:10px 12px;margin:6px 0}
+/* ---------- bonus cards (patch + safeguard) ---------- */
+.bonus{border:2px dashed var(--line);border-radius:18px;padding:12px;margin:14px 0 4px}
+.bh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bh b{font-size:18px;font-weight:600}
+.bh .tag{background:var(--goldbg);color:var(--ink);border-color:transparent;margin:0}
+.popts{display:grid;gap:8px;margin-top:8px}
+.popt{display:block;width:100%;text-align:left;padding:6px;border-radius:14px;background:var(--card2);border:2px solid var(--line)}
+.popt .fix,.popt .fixtext{margin:0}
+.popt.right{border-color:var(--good);background:var(--goodbg)}
+.popt.wrongpick{border-color:var(--bug);background:var(--bugbg)}
+.popt.faded{opacity:.75}
+.popt[disabled],.opt[disabled]{cursor:default;color:inherit}
+.pwhy{display:block;font-size:14.5px;padding:6px 6px 2px}
+.pwhy b{font-weight:600}
+.sgopt{min-height:52px}
+.opt.right{border-color:var(--good);background:var(--goodbg)}
+.opt.wrongpick{border-color:var(--bug);background:var(--bugbg)}
+.opt.faded{opacity:.6}
+.linkbtn{display:block;margin:10px auto 0;color:var(--mute);text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 10px;font-size:15px}
+.still,.still .sheet{animation:none}
+.sgnew{display:flex;align-items:center;gap:12px;text-align:left;width:100%;border:0}
+.sgnew svg{width:52px;height:52px;flex:none}
+.sect{font-size:21px;margin:14px 14px 0}
+.sectsub{margin:2px 14px 0;font-size:14.5px}
+.item.locked{background:var(--card2);box-shadow:none}
+button.item{width:100%;text-align:left}
+.eff{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.eff svg{width:48px;height:48px;flex:none}
+.eff b{font-weight:600}
+.eff small{display:block;color:var(--mute);font-size:14px;margin-top:2px}
+.verd{font-size:12.5px;border-radius:99px;padding:1px 8px;white-space:nowrap}
+.verd.catch{background:var(--goodbg);color:var(--good)}
+.verd.limit{background:var(--goldbg);color:var(--gold)}
+.verd.none{background:var(--card2);color:var(--mute)}
+.entry .top>svg{width:130px;height:130px}

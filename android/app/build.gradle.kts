@@ -11,8 +11,8 @@ android {
         applicationId = "com.bugcollector.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1-prototype"
+        versionCode = 2
+        versionName = "0.2-prototype"
     }
 
     // The game itself lives in ../../web (HTML/CSS/JS) and is shipped as the APK's assets,

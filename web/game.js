@@ -12,7 +12,7 @@ const STARTERS = ['overflow', 'fmt', 'cmdi'];
 /* ================= persistent state ================= */
 const KEY = 'bugcollector.v1';
 const DEF = { money: 0, xp: 0, level: 1, unlocked: STARTERS.slice(), stats: {}, lastSeen: {}, streak: 0, best: 0,
-  round: 0, sound: true, newUnlock: null, lastSnip: -1, earned: 0 };
+  round: 0, sound: true, newUnlock: null, lastSnip: -1, earned: 0, sgSeen: [] };
 let S = load();
 function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); return Object.assign(JSON.parse(JSON.stringify(DEF)), s || {}); }
@@ -26,6 +26,13 @@ const xpNeed = L => 80 + 40 * L;                 // XP to go from L to L+1
 const decoyCount = L => Math.min(L - 1, 11);     // extra functions in the codebase
 const estLines = L => 10 + decoyCount(L) * 9;
 const rankOf = L => RANKS.filter(r => L >= r[0]).pop()[1];
+const r5 = n => Math.round(n / 5) * 5;
+const SG = Object.fromEntries(SAFEGUARDS.map(g => [g.key, g]));
+const sgUnlocked = () => SAFEGUARDS.filter(g => S.level >= g.level);
+const sgUnseen = () => sgUnlocked().filter(g => !S.sgSeen.includes(g.key));
+// a snippet's key = its first function name (used to look up PATCHES)
+const snipKey = sn => (sn.code.match(/^[A-Za-z][^\n;=(]*?(\w+)\(/m) || [])[1];
+const proseOrCode = t => /^[A-Z][a-z]/.test(t) ? `<p class="fixtext">${esc(t)}</p>` : codeBlock(t);
 function addXP(n) {
   S.xp += n; let ups = 0;
   while (S.xp >= xpNeed(S.level)) { S.xp -= xpNeed(S.level); S.level++; ups++; }
@@ -212,11 +219,26 @@ function newRound() {
     .sort((a, b) => b.w - a.w).slice(0, n).map(x => x.d);
   const [device, file] = rnd(DEVICES);
   const blocks = shuffle([snip, ...cand]);
-  const raw = [`/* ${file}: ${device} firmware */`, '#include <stdio.h>', '#include <stdlib.h>', '#include <string.h>'];
+  // safeguards: each one you have unlocked is switched on in ~75% of builds
+  const sgs = sgUnlocked().filter(() => Math.random() < .75);
+  const raw = [`/* ${file}: ${device} firmware */`];
+  if (sgs.length) raw.push(`/* built with: ${sgs.map(g => g.short).join(', ')} */`);
+  raw.push('#include <stdio.h>', '#include <stdlib.h>', '#include <string.h>');
   for (const b of blocks) { raw.push(''); raw.push(...b.code.split("\n")); }
   // only the real snippet's //@BUG tags count (decoys never contain them)
   const lines = raw.map(parseLine);
-  R = { type, snip, lines, device, file, sel: null, phase: 'hunt', peek: false };
+  R = { type, snip, lines, device, file, sgs, sel: null, phase: 'hunt', peek: false };
+  // optional patch bonus: the real fix + two tempting wrong ones
+  const P = PATCHES[snipKey(snip)];
+  R.patch = P ? { opts: shuffle([{ c: snip.fix, ok: true, why: P.ok }, ...P.wrong.map(([c, why]) => ({ c, why }))]), pick: null, shown: false } : null;
+  // optional safeguard question, only for clear-cut (safeguard, bug type) pairs; favour ones that DO something
+  const qs = sgs.filter(g => g.effect[type] && !(g.skip || []).includes(snipKey(snip)));
+  if (qs.length) {
+    const w = qs.map(g => g.effect[type][0] === 'none' ? 1 : 3);
+    let x = Math.random() * w.reduce((a, b) => a + b, 0), g = qs[0];
+    for (let i = 0; i < qs.length; i++) { x -= w[i]; if (x <= 0) { g = qs[i]; break; } }
+    R.sgq = { g, pick: null };
+  }
   S.round++; S.lastSeen[type] = S.round; stat(type).seen++;
   save();
 }
@@ -272,9 +294,11 @@ VIEWS.home = () => {
   </div>
   <div class="menu">
     ${first ? `<div class="hint-card"><b>How it works.</b> Each target is a slice of device firmware with exactly one vulnerability. Tap the line you think is vulnerable and report it. Right or wrong, you'll see where the bug was and why. Bounty money unlocks new bug species. Levels make the codebases longer.</div>` : ''}
+    ${(u => u.length === 1 ? `<button class="hint-card sgnew" data-go="guard" data-arg="${u[0].key}">${shield(u[0])}<span><b>New safeguard briefing: ${esc(u[0].name)}.</b> Builds of the firmware you hunt can now ship with it. Tap to read.</span></button>`
+      : u.length ? `<button class="hint-card sgnew" data-go="book">${shield(u[0])}<span><b>${u.length} new safeguard briefings.</b> ${u.map(g => esc(g.name)).join(', ')}. Read them in the field guide.</span></button>` : '')(sgUnseen())}
     <button class="btn primary" id="hunt">Start hunt <span style="font-weight:400;font-size:15px;opacity:.9">· ~${estLines(S.level)} lines</span></button>
     <div class="row2">
-      <button class="btn" data-go="book">Specimen book <span class="mute" style="font-weight:400">${owned}/${VULNS.length}</span></button>
+      <button class="btn" data-go="book">Field guide <span class="mute" style="font-weight:400">${owned}/${VULNS.length}</span></button>
       <button class="btn" data-go="lab">Unlock lab ${affordable ? `<span class="badge">${affordable}</span>` : ''}</button>
     </div>
     <button class="btn" data-go="settings">Settings</button>
@@ -317,8 +341,9 @@ BIND.hunt = () => {
   code.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); } };
   $('#inplay').onclick = () => { if (R.phase === 'hunt') { R.phase = 'inplay'; keepScroll(); } };
   if ($('#report')) $('#report').onclick = report;
-  if ($('#details')) $('#details').onclick = () => { R.peek = false; keepScroll(); };
+  if ($('#details')) $('#details').onclick = () => { R.peek = false; R.still = false; keepScroll(); };
   bindSheet();
+  if (R.phase === 'result') R.still = true;
   if (R.phase === 'result' && R.scrollTo != null) {
     const el = code.querySelector(`[data-i="${R.scrollTo}"]`); if (el) code.scrollTop = Math.max(0, el.offsetTop - 12); R.scrollTo = null;
   } else if (R.codeScroll) code.scrollTop = R.codeScroll;
@@ -374,7 +399,7 @@ function finish(chosenType) {
   }
   res.ups = addXP(res.xp);
   if (res.ups) setTimeout(() => { SFX.level(); buzz(80); }, 350);
-  R.res = res; R.phase = 'result'; R.peek = false;
+  R.res = res; R.phase = 'result'; R.peek = false; R.still = false;
   R.scrollTo = R.lines.findIndex(l => l.bug);
   save(); render();
 }
@@ -390,8 +415,8 @@ function resultSheet() {
   } else {
     verdict = `<div class="note bad"><b>You picked line ${R.sel + 1}.</b> ${picked.safe ? 'That line is safe: ' + esc(picked.safe) : "That line isn't part of the vulnerable code."}<br>The bug was on <b>${bugTxt}</b> (in red).</div>`;
   }
-  const lvl = res.ups ? `<div class="levelup">Level up! You're now level ${S.level} (${rankOf(S.level)}).<small>Codebases grow to about ${estLines(S.level)} lines.</small></div>` : '';
-  return `<div class="scrim"><div class="sheet" role="dialog" aria-label="Result">
+  const lvl = res.ups ? `<div class="levelup">Level up! You're now level ${S.level} (${rankOf(S.level)}).<small>Codebases grow to about ${estLines(S.level)} lines.${sgUnseen().map(g => ` New safeguard briefing: <b>${esc(g.name)}</b>.`).join('')}</small></div>` : '';
+  return `<div class="scrim${R.still ? ' still' : ''}"><div class="sheet" role="dialog" aria-label="Result">
     <div class="grab"><button id="peek" aria-label="Hide result to view the code"><span></span></button></div>
     <h2>${R.correct ? 'Bug collected!' : 'This one got away'}</h2>
     <div class="hero">${critter(v, { wig: R.correct })}<div><b style="font-size:20px">${esc(v.name)}</b><br><span class="mute">${esc(v.critter)}</span><br><span class="tag">${v.cwe}</span><span class="tag">${tierHTML(v.tier)}</span></div></div>
@@ -399,12 +424,65 @@ function resultSheet() {
       <div class="rw xp"><b>+${res.xp} XP</b><small>${R.correct ? `${R.lines.length}-line codebase` : 'For reading the write-up'}</small></div></div>
     ${lvl}${verdict}
     <p><b>Why it's vulnerable:</b> ${esc(R.snip.why)}</p>
-    <p style="margin-bottom:0"><b>Fix:</b></p>${/^[A-Z][a-z]/.test(R.snip.fix) ? `<p class="fixtext">${esc(R.snip.fix)}</p>` : codeBlock(R.snip.fix)}
+    ${patchCard()}${sgCard()}
     <div class="btns"><button class="btn" id="notes">Field notes</button><button class="btn primary" id="next">Next target</button></div>
     <button class="btn" style="width:100%;margin-top:10px" id="peek2">View the code</button>
+    <button class="linkbtn" id="home">Done for now (back to home)</button>
   </div></div>`;
 }
+const PATCH_CASH = v => r5(v.reward * .3), PATCH_XP = v => Math.round(v.xp * .4);
+const SG_CASH = v => r5(v.reward * .2 + 25), SG_XP = v => Math.round(v.xp * .3 + 5);
+function patchCard() {
+  const P = R.patch, v = V[R.type];
+  if (!P) return `<p style="margin-bottom:0"><b>Fix:</b></p>${proseOrCode(R.snip.fix)}`;
+  const done = P.pick != null || P.shown;
+  const opts = P.opts.map((o, i) => {
+    let cls = 'popt';
+    if (done) cls += o.ok ? ' right' : (P.pick === i ? ' wrongpick' : ' faded');
+    return `<button class="${cls}" data-p="${i}" ${done ? 'disabled' : ''}>${proseOrCode(o.c)}${done ? `<span class="pwhy"><b>${o.ok ? 'Fixes it.' : "Doesn't fix it."}</b> ${esc(o.why)}</span>` : ''}</button>`;
+  }).join('');
+  const head = P.pick == null ? (P.shown ? `<p class="mute">Here's the fix, and why the others fall short.</p>` : `<p class="mute">Which change actually fixes it? One try. Optional.</p>`)
+    : P.opts[P.pick].ok ? `<div class="note ok"><b>Correct patch!</b> +${money(PATCH_CASH(v))} · +${PATCH_XP(v)} XP</div>` : `<div class="note bad"><b>Not quite.</b> That change leaves the bug in place. The real fix is in green.</div>`;
+  return `<div class="bonus"><div class="bh"><b>Patch bonus</b><span class="tag">+${money(PATCH_CASH(v))} · +${PATCH_XP(v)} XP</span></div>${head}<div class="popts">${opts}</div>
+    ${done ? '' : `<button class="linkbtn" id="showfix">Skip: just show me the fix</button>`}</div>`;
+}
+function sgCard() {
+  const Q = R.sgq, v = V[R.type];
+  if (!Q || !R.patch || !(R.patch.pick != null || R.patch.shown)) return Q ? `<p class="mute" style="font-size:14px">Patch it (or skip) to unlock a safeguard question.</p>` : '';
+  const [ans, expl] = Q.g.effect[R.type];
+  const opts = Object.entries(SG_VERDICTS).map(([k, [lab, sub]]) => {
+    let cls = 'opt sgopt';
+    if (Q.pick) cls += k === ans ? ' right' : (Q.pick === k ? ' wrongpick' : ' faded');
+    return `<button class="${cls}" data-sg="${k}" ${Q.pick ? 'disabled' : ''}><span><b>${lab}</b><small>${sub}</small></span></button>`;
+  }).join('');
+  const res = !Q.pick ? '' : (Q.pick === ans ? `<div class="note ok"><b>Correct!</b> +${money(SG_CASH(v))} · +${SG_XP(v)} XP. ${esc(expl)}</div>`
+    : `<div class="note bad"><b>Not quite: ${SG_VERDICTS[ans][0].toLowerCase()}.</b> ${esc(expl)}</div>`);
+  return `<div class="bonus"><div class="bh"><b>Safeguard check</b><span class="tag">+${money(SG_CASH(v))} · +${SG_XP(v)} XP</span></div>
+    <p>This firmware was built with <b>${esc(Q.g.name)}</b>. What does it do about this ${esc(v.name.toLowerCase())} bug?</p>
+    <div class="opts">${opts}</div>${res}${Q.pick ? `<button class="linkbtn" data-go="guard" data-arg="${Q.g.key}">Read the ${esc(Q.g.name)} briefing</button>` : ''}</div>`;
+}
+function award(cash, xp) {
+  S.money += cash; S.earned += cash;
+  const ups = addXP(xp);
+  if (ups) { R.res.ups += ups; setTimeout(() => { SFX.level(); buzz(80); }, 300); }
+  save();
+}
+function rerenderSheet() { const sh = $('.sheet'); R.sheetTop = sh ? sh.scrollTop : 0; R.still = true; keepScroll(); }
 function bindSheet() {
+  document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+    const P = R.patch; if (P.pick != null || P.shown) return;
+    P.pick = +b.dataset.p; const v = V[R.type];
+    if (P.opts[P.pick].ok) { SFX.coin(); buzz(30); award(PATCH_CASH(v), PATCH_XP(v)); } else { SFX.miss(); }
+    rerenderSheet();
+  });
+  if ($('#showfix')) $('#showfix').onclick = () => { R.patch.shown = true; SFX.tap(); rerenderSheet(); };
+  document.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => {
+    const Q = R.sgq; if (Q.pick) return;
+    Q.pick = b.dataset.sg; const v = V[R.type];
+    if (Q.pick === Q.g.effect[R.type][0]) { SFX.coin(); buzz(30); award(SG_CASH(v), SG_XP(v)); } else { SFX.miss(); }
+    rerenderSheet();
+  });
+  const sh = $('.sheet'); if (sh && R.sheetTop) { sh.scrollTop = R.sheetTop; R.sheetTop = 0; }
   document.querySelectorAll('.opt[data-k]').forEach(b => b.onclick = () => finish(b.dataset.k));
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = e => { e.stopPropagation(); R.phase = 'hunt'; keepScroll(); });
   const ci = $('#closeinplay'); if (ci) ci.onclick = e => { if (e.target === ci) { R.phase = 'hunt'; keepScroll(); } };
@@ -412,16 +490,46 @@ function bindSheet() {
   if ($('#peek')) $('#peek').onclick = peek;
   if ($('#peek2')) $('#peek2').onclick = peek;
   if ($('#next')) $('#next').onclick = () => { SFX.tap(); newRound(); go('hunt', null, true); };
+  if ($('#home')) $('#home').onclick = () => { SFX.tap(); stack.length = 0; go('home'); };
   if ($('#notes')) $('#notes').onclick = () => { SFX.tap(); go('entry', R.type); };
 }
 
-VIEWS.book = () => topbar('Specimen book', `${S.unlocked.length} of ${VULNS.length} species collected`) +
-  `<div class="grid">${VULNS.map(v => {
+VIEWS.book = () => topbar('Field guide', `${S.unlocked.length}/${VULNS.length} species · ${sgUnlocked().length}/${SAFEGUARDS.length} safeguards`) +
+  `<h3 class="sect">Bug species</h3><div class="grid">${VULNS.map(v => {
     const has = S.unlocked.includes(v.key), st = stat(v.key);
     return has
       ? `<button class="spec" data-go="entry" data-arg="${v.key}">${critter(v)}<b>${esc(v.name)}</b><small>${v.cwe} · found ${st.found}</small>${tierHTML(v.tier)}</button>`
       : `<button class="spec locked" data-go="lab">${critter(v, { locked: true })}<b>???</b><small>Unlock for ${money(v.price)}</small>${tierHTML(v.tier)}</button>`;
-  }).join('')}</div>`;
+  }).join('')}</div>
+  <h3 class="sect">Safeguards</h3><p class="mute sectsub">Protections compilers and systems add. New briefings unlock as you level up.</p>
+  <div class="list">${SAFEGUARDS.map(g => S.level >= g.level
+    ? `<button class="item" data-go="guard" data-arg="${g.key}">${shield(g)}<div class="mid"><b>${esc(g.name)}</b><small>${esc(g.lesson)}</small></div></button>`
+    : `<div class="item locked">${shield(g, true)}<div class="mid"><b>Classified briefing</b><small>Reach level ${g.level} to unlock</small></div></div>`).join('')}</div>`;
+
+function shield(g, lock) {
+  const c = lock ? 'var(--line)' : `hsl(${g.hue} 55% 42%)`, d = lock ? 'var(--line)' : `hsl(${g.hue} 55% 24%)`;
+  return `<svg viewBox="0 0 120 120" role="img" aria-label="${esc(lock ? 'Locked safeguard' : g.name)}"><ellipse cx="64" cy="106" rx="30" ry="6" fill="#000" opacity=".12"/>
+    <path d="M60 12 L98 26 V58 C98 84 80 100 60 108 C40 100 22 84 22 58 V26 Z" fill="${c}" stroke="${d}" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M60 21 L90 32 V58 C90 78 77 91 60 98 Z" fill="#fff" opacity=".16"/>
+    <text x="60" y="71" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="700" font-size="30" fill="${lock ? 'var(--card)' : '#fff'}">${lock ? '?' : g.mark}</text></svg>`;
+}
+
+VIEWS.guard = k => {
+  const g = SG[k];
+  if (!S.sgSeen.includes(k)) { S.sgSeen.push(k); save(); }
+  const rows = VULNS.filter(v => g.effect[v.key]).map(v => {
+    const [ans, why] = g.effect[v.key], has = S.unlocked.includes(v.key);
+    return has ? `<div class="eff">${critter(v)}<div><b>${esc(v.name)}</b> <span class="verd ${ans}">${SG_VERDICTS[ans][0]}</span><small>${esc(why)}</small></div></div>`
+      : `<div class="eff">${critter(v, { locked: true })}<div><b>Unknown species</b><small>Unlock it in the lab to see how this safeguard affects it.</small></div></div>`;
+  }).join('');
+  return topbar(esc(g.name), `Safeguard briefing · level ${g.level}`) + `<article class="entry">
+    <div class="top">${shield(g)}<h2>${esc(g.name)}</h2></div>
+    <h3>What it does</h3><p>${esc(g.what)}</p>
+    <h3>What it doesn't do</h3><p>${esc(g.gaps)}</p>
+    <div class="newbanner"><b>The lesson.</b> ${esc(g.lesson)}</div>
+    <h3>Against each species</h3><div class="effs">${rows}</div>
+  </article>`;
+};
 
 VIEWS.entry = k => {
   const v = V[k], st = stat(k), isNew = S.justUnlocked === k;
